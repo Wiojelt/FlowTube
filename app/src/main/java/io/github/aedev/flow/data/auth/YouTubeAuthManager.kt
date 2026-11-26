@@ -426,7 +426,26 @@ class YouTubeAuthManager @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching channels", e)
         }
-        return result.values.toList()
+        val channels = result.values.toMutableList()
+        // Herhangi bir kanalın logosu boşsa InnerTube üzerinden çek
+        try {
+            kotlinx.coroutines.runBlocking {
+                for (i in channels.indices) {
+                    val sub = channels[i]
+                    if (sub.channelThumbnail.isBlank()) {
+                        val avatar = runCatching {
+                            YouTube.channelLanding(sub.channelId).getOrNull()?.header?.avatarUrl
+                        }.getOrNull().orEmpty()
+                        if (avatar.isNotBlank()) {
+                            channels[i] = sub.copy(channelThumbnail = avatar)
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error resolving avatars for channels: ${e.message}")
+        }
+        return channels
     }
 
     private fun fetchLikedVideos(token: String): List<LikedVideoInfo> {
@@ -510,17 +529,33 @@ class YouTubeAuthManager @Inject constructor(
                 val channelId = root.optString("browseId").takeIf { it.startsWith("UC") && it.length == 24 }
                     ?: root.optString("channelId").takeIf { it.startsWith("UC") && it.length == 24 }
 
-                if (channelId != null && !out.containsKey(channelId)) {
+                if (channelId != null) {
                     val title = extractText(root.opt("title"))
                         ?: extractText(root.opt("subscriberCountText"))
-                        ?: "YouTube Kanalı"
                     val thumbnail = extractThumbnail(root.opt("thumbnail"))
-                    out[channelId] = ChannelSubscription(
-                        channelId = channelId,
-                        channelName = title,
-                        channelThumbnail = thumbnail,
-                        subscribedAt = System.currentTimeMillis(),
-                    )
+                        .ifEmpty { extractThumbnail(root.opt("avatar")) }
+                        .ifEmpty { extractThumbnail(root.optJSONObject("thumbnailRenderer")) }
+                        .ifEmpty { extractThumbnail(root.optJSONObject("avatarRenderer")) }
+                        .ifEmpty { extractThumbnail(root.optJSONObject("channelThumbnailSupportedRenderers")) }
+
+                    val existing = out[channelId]
+                    if (existing == null) {
+                        out[channelId] = ChannelSubscription(
+                            channelId = channelId,
+                            channelName = title ?: "YouTube Kanalı",
+                            channelThumbnail = thumbnail,
+                            subscribedAt = System.currentTimeMillis(),
+                        )
+                    } else {
+                        val betterTitle = if ((existing.channelName == "YouTube Kanalı" || existing.channelName.isBlank()) && !title.isNullOrBlank()) title else existing.channelName
+                        val betterThumbnail = if (existing.channelThumbnail.isBlank() && thumbnail.isNotBlank()) thumbnail else existing.channelThumbnail
+                        if (betterTitle != existing.channelName || betterThumbnail != existing.channelThumbnail) {
+                            out[channelId] = existing.copy(
+                                channelName = betterTitle,
+                                channelThumbnail = betterThumbnail,
+                            )
+                        }
+                    }
                 }
 
                 val keys = root.keys()
@@ -679,13 +714,26 @@ class YouTubeAuthManager @Inject constructor(
     }
 
     private fun extractThumbnail(field: Any?): String {
+        if (field == null) return ""
+        if (field is String && (field.startsWith("http://") || field.startsWith("https://") || field.startsWith("//"))) {
+            return if (field.startsWith("//")) "https:$field" else field
+        }
         if (field is JSONObject) {
+            val urlDirect = field.optString("url")
+            if (urlDirect.isNotBlank()) {
+                return if (urlDirect.startsWith("//")) "https:$urlDirect" else urlDirect
+            }
             val thumbnails = field.optJSONArray("thumbnails")
             if (thumbnails != null && thumbnails.length() > 0) {
                 val best = thumbnails.optJSONObject(thumbnails.length() - 1)
                 val url = best?.optString("url").orEmpty()
                 if (url.startsWith("//")) return "https:$url"
                 return url
+            }
+            val nested = field.optJSONObject("thumbnail") ?: field.optJSONObject("avatar")
+            if (nested != null) {
+                val res = extractThumbnail(nested)
+                if (res.isNotBlank()) return res
             }
         }
         return ""

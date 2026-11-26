@@ -235,7 +235,7 @@ class InnerTube {
             append("X-Origin", origin)
             append("Referer", referer)
             visitorData?.let { append("X-Goog-Visitor-Id", it) }
-            if (accessToken != null) {
+            if (accessToken != null && !origin.contains("music.youtube.com") && client != YouTubeClient.WEB_REMIX && client != YouTubeClient.ANDROID_MUSIC) {
                 append("Authorization", "Bearer $accessToken")
             } else if (setLogin && client.loginSupported) {
                 cookie?.let { cookie ->
