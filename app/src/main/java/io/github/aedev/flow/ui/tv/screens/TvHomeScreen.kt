@@ -1,18 +1,38 @@
 package io.github.aedev.flow.ui.tv.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.aedev.flow.data.auth.GoogleAuthState
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountDialog
 import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.ui.components.rememberFeedGridLayout
 import io.github.aedev.flow.ui.components.shared.dpadFocusGroup
@@ -67,12 +87,44 @@ fun TvHomeScreen(
                 .fillMaxSize()
                 .padding(top = dimens.overscanVertical),
     ) {
-        if (feedEnabled && chips.chips.size > 1) {
-            HomeChipRow(
-                state = chips,
-                onSelect = viewModel::selectChip,
-                modifier = Modifier.dpadFocusGroup(),
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(end = dimens.overscanHorizontal),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (feedEnabled && chips.chips.size > 1) {
+                Box(modifier = Modifier.weight(1f)) {
+                    HomeChipRow(
+                        state = chips,
+                        onSelect = viewModel::selectChip,
+                        modifier = Modifier.dpadFocusGroup(),
+                    )
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+
+            var showGoogleDialog by remember { mutableStateOf(false) }
+            val authManager = remember { getYouTubeAuthManager(context) }
+            val authState by authManager.authState.collectAsStateWithLifecycle()
+
+            Button(
+                onClick = { showGoogleDialog = true },
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when (val s = authState) {
+                        is GoogleAuthState.LoggedIn -> s.accountLabel
+                        else -> "Google Hesabı"
+                    }
+                )
+            }
+
+            if (showGoogleDialog) {
+                GoogleAccountDialog(onDismissRequest = { showGoogleDialog = false })
+            }
         }
         BoxWithConstraints(
             modifier =

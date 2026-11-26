@@ -16,9 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Settings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.aedev.flow.data.auth.GoogleAuthState
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -140,6 +145,29 @@ fun TvNavRail(
                 }
             }
         }
+        var showGoogleAuthDialog by remember { mutableStateOf(false) }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val authManager = remember { getYouTubeAuthManager(context) }
+        val authState by authManager.authState.collectAsStateWithLifecycle()
+        val googleAccountLabel = when (val s = authState) {
+            is GoogleAuthState.LoggedIn -> s.accountLabel
+            else -> "Google Girişi"
+        }
+
+        TvRailItem(
+            selected = false,
+            icon = Icons.Filled.AccountCircle,
+            label = googleAccountLabel,
+            expanded = expanded,
+            onClick = { showGoogleAuthDialog = true },
+        )
+
+        if (showGoogleAuthDialog) {
+            GoogleAccountDialog(
+                onDismissRequest = { showGoogleAuthDialog = false },
+            )
+        }
+
         val settingsSelected = selectedRoute == TV_SETTINGS_ROUTE
         TvRailItem(
             selected = settingsSelected,

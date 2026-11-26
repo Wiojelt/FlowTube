@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
             // Some MIUI builds read force dark from the view rather than the theme (#1517).
             window.decorView.isForceDarkAllowed = false
         }
+        applyLandscapeAndImmersiveIfNeeded()
 
         // Player setup reads DataStore and opens the media cache index, so it runs off the main
         // thread and settles after the first frame instead of blocking onCreate.
@@ -231,7 +232,10 @@ class MainActivity : ComponentActivity() {
                     watchProgress = watchProgress,
                     appIconController = appIconController,
                     appLock = appLock,
-                    onUiRoot = { cachedAppUiRoot = it },
+                    onUiRoot = {
+                        cachedAppUiRoot = it
+                        applyLandscapeAndImmersiveIfNeeded()
+                    },
                 )
             }
         }
@@ -347,8 +351,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyLandscapeAndImmersiveIfNeeded() {
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val isTv = io.github.aedev.flow.platform.DeviceFormFactorDetector.detect(this) == io.github.aedev.flow.platform.DeviceFormFactor.TV
+        if (isLandscape || isTv || cachedAppUiRoot == AppUiRoot.TV) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            insetsController.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     private fun releaseOrientationLock() {
-        if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (!isLandscape && cachedAppUiRoot != AppUiRoot.TV && requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
@@ -363,6 +379,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyLandscapeAndImmersiveIfNeeded()
         FlowCrashHandler.recordPhase("activity", "onResume pip=$isInPictureInPictureMode")
         videoLifecycleLog("onResume")
         // GlobalPlayerState outlives this Activity, so an instance destroyed straight out of PiP

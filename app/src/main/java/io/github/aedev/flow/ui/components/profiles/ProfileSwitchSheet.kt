@@ -134,6 +134,9 @@ internal fun ProfileSwitchSheet(
             },
         )
         Spacer(Modifier.height(GroupSpacing))
+        val authManager = remember { io.github.aedev.flow.data.auth.getYouTubeAuthManager(context) }
+        io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountCard(authManager = authManager)
+        Spacer(Modifier.height(GroupSpacing))
         QuickActionsGroup(
             title = null,
             rows =

@@ -96,12 +96,13 @@ internal fun FullscreenEffect(
                 // Only an actual fullscreen exit may pin: this effect also re-runs on every resume
                 // and on the first composition, where pinning locks an app that was merely
                 // backgrounded in landscape into portrait until it is force-restarted (#841).
+                val isTv = io.github.aedev.flow.platform.DeviceFormFactorDetector.detect(act) == io.github.aedev.flow.platform.DeviceFormFactor.TV
                 when (
                     orientationAfterFullscreen(
                         leavingFullscreen = leavingFullscreen,
                         isLandscape = cfgLandscape,
                         autoRotateOn = autoRotateOn,
-                        isLargeWindow = currentIsLargeWindow,
+                        isLargeWindow = currentIsLargeWindow || isTv || cfgLandscape,
                         isSheetCollapsed = currentIsSheetCollapsed,
                         portraitLockHeld = forcePortraitLock,
                     )

@@ -46,6 +46,12 @@ import io.github.aedev.flow.data.auth.GoogleAuthState
 import io.github.aedev.flow.ui.components.settings.SettingsListScope
 import io.github.aedev.flow.ui.components.shared.FlowAlertDialog
 
+import androidx.compose.runtime.remember
+import androidx.compose.ui.res.stringResource
+import io.github.aedev.flow.R
+import io.github.aedev.flow.data.auth.YouTubeAuthManager
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+
 fun SettingsListScope.googleAccountSection(
     viewModel: IntegrationsViewModel,
 ) {
@@ -60,6 +66,61 @@ fun GoogleAccountCard(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.googleAuthState.collectAsStateWithLifecycle()
+    GoogleAccountCardContent(
+        state = state,
+        onStartLogin = viewModel::startGoogleLogin,
+        onCancelLogin = viewModel::cancelGoogleLogin,
+        onLogout = viewModel::logoutGoogle,
+        onSyncSubscriptions = viewModel::syncGoogleSubscriptions,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun GoogleAccountCard(
+    authManager: YouTubeAuthManager,
+    modifier: Modifier = Modifier,
+) {
+    val state by authManager.authState.collectAsStateWithLifecycle()
+    GoogleAccountCardContent(
+        state = state,
+        onStartLogin = authManager::startLogin,
+        onCancelLogin = authManager::cancelLogin,
+        onLogout = authManager::logout,
+        onSyncSubscriptions = authManager::syncSubscriptions,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun GoogleAccountDialog(
+    onDismissRequest: () -> Unit,
+) {
+    val context = LocalContext.current
+    val authManager = remember { getYouTubeAuthManager(context) }
+    FlowAlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = { Text("Google / YouTube Hesabı") },
+        text = {
+            GoogleAccountCard(authManager = authManager)
+        },
+        confirmButton = {
+            Button(onClick = onDismissRequest) {
+                Text(stringResource(R.string.close))
+            }
+        },
+    )
+}
+
+@Composable
+fun GoogleAccountCardContent(
+    state: GoogleAuthState,
+    onStartLogin: () -> Unit,
+    onCancelLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onSyncSubscriptions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -91,11 +152,11 @@ fun GoogleAccountCard(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = when (val s = state) {
-                            is GoogleAuthState.LoggedIn -> s.accountLabel
-                            is GoogleAuthState.Syncing -> s.message
+                        text = when (state) {
+                            is GoogleAuthState.LoggedIn -> state.accountLabel
+                            is GoogleAuthState.Syncing -> state.message
                             is GoogleAuthState.CodePending -> "Ekranda kod bekleniyor..."
-                            is GoogleAuthState.Error -> "Hata: ${s.message}"
+                            is GoogleAuthState.Error -> "Hata: ${state.message}"
                             GoogleAuthState.LoggedOut -> "Abonelikleri, geçmişi ve beğenileri senkronize edin"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -113,10 +174,10 @@ fun GoogleAccountCard(
                 }
             }
 
-            when (val s = state) {
+            when (state) {
                 is GoogleAuthState.LoggedOut -> {
                     Button(
-                        onClick = { viewModel.startGoogleLogin() },
+                        onClick = onStartLogin,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                     ) {
@@ -132,13 +193,13 @@ fun GoogleAccountCard(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(s.message, style = MaterialTheme.typography.bodyMedium)
+                        Text(state.message, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
 
                 is GoogleAuthState.CodePending -> {
                     FlowAlertDialog(
-                        onDismissRequest = { viewModel.cancelGoogleLogin() },
+                        onDismissRequest = onCancelLogin,
                         title = { Text("Google Giriş Kodu") },
                         text = {
                             Column(
@@ -151,10 +212,10 @@ fun GoogleAccountCard(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 OutlinedButton(
-                                    onClick = { runCatching { uriHandler.openUri(s.verificationUrl) } },
+                                    onClick = { runCatching { uriHandler.openUri(state.verificationUrl) } },
                                     shape = RoundedCornerShape(8.dp),
                                 ) {
-                                    Text(s.verificationUrl)
+                                    Text(state.verificationUrl)
                                 }
                                 Text(
                                     text = "2. Açılan sayfaya bu kodu girip onaylayın:",
@@ -166,7 +227,7 @@ fun GoogleAccountCard(
                                     modifier = Modifier.clip(RoundedCornerShape(8.dp)),
                                 ) {
                                     Text(
-                                        text = s.userCode,
+                                        text = state.userCode,
                                         style = MaterialTheme.typography.headlineMedium.copy(
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
@@ -193,7 +254,7 @@ fun GoogleAccountCard(
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    val clip = ClipData.newPlainText("Google Auth Code", s.userCode)
+                                    val clip = ClipData.newPlainText("Google Auth Code", state.userCode)
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(clip)
                                     Toast.makeText(context, "Kod kopyalandı!", Toast.LENGTH_SHORT).show()
@@ -205,7 +266,7 @@ fun GoogleAccountCard(
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { viewModel.cancelGoogleLogin() }) {
+                            TextButton(onClick = onCancelLogin) {
                                 Text("İptal")
                             }
                         },
@@ -218,7 +279,7 @@ fun GoogleAccountCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
-                            onClick = { viewModel.syncGoogleSubscriptions() },
+                            onClick = onSyncSubscriptions,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
@@ -227,7 +288,7 @@ fun GoogleAccountCard(
                             Text("Aboneleri Al")
                         }
                         OutlinedButton(
-                            onClick = { viewModel.logoutGoogle() },
+                            onClick = onLogout,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
@@ -243,7 +304,7 @@ fun GoogleAccountCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Button(
-                            onClick = { viewModel.startGoogleLogin() },
+                            onClick = onStartLogin,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
@@ -252,7 +313,7 @@ fun GoogleAccountCard(
                             Text("Yeniden Dene")
                         }
                         OutlinedButton(
-                            onClick = { viewModel.cancelGoogleLogin() },
+                            onClick = onCancelLogin,
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Text("Kapat")

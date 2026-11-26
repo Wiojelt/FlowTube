@@ -6,9 +6,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
+import io.github.aedev.flow.data.auth.GoogleAuthState
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -49,6 +53,30 @@ internal fun FlowGlobalActionsRow(crowded: Boolean) {
         unreadCount = unreadCount,
         onClick = actions.onOpenNotifications,
     )
+
+    var showGoogleDialog by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val authManager = remember { getYouTubeAuthManager(context) }
+    val authState by authManager.authState.collectAsStateWithLifecycle()
+
+    IconButton(onClick = { showGoogleDialog = true }) {
+        Icon(
+            imageVector = Icons.Filled.AccountCircle,
+            contentDescription = "Google Hesabı",
+            tint = if (authState is GoogleAuthState.LoggedIn) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+
+    if (showGoogleDialog) {
+        GoogleAccountDialog(
+            onDismissRequest = { showGoogleDialog = false },
+        )
+    }
+
     val account = settings?.let { topBarAccount(it, crowded) } ?: return
     if (account != TopBarAccount.PROFILE_WITH_SETTINGS) {
         IconButton(onClick = actions.onOpenSettings) {

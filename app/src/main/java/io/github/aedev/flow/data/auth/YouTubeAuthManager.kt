@@ -29,8 +29,25 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface YouTubeAuthEntryPoint {
+    fun youTubeAuthManager(): YouTubeAuthManager
+}
+
+fun getYouTubeAuthManager(context: Context): YouTubeAuthManager {
+    return EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        YouTubeAuthEntryPoint::class.java,
+    ).youTubeAuthManager()
+}
 
 private val Context.googleAuthDataStore: DataStore<Preferences> by safePreferencesDataStore(
     name = "google_auth",
