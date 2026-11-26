@@ -5,11 +5,19 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aedev.flow.data.engagement.FeedInvalidationBus
+import io.github.aedev.flow.data.local.AppDatabase
 import io.github.aedev.flow.data.local.ChannelSubscription
+import io.github.aedev.flow.data.local.HomeFeedCacheRepository
+import io.github.aedev.flow.data.local.LikedVideoInfo
+import io.github.aedev.flow.data.local.LikedVideosRepository
 import io.github.aedev.flow.data.local.SubscriptionRepository
+import io.github.aedev.flow.data.local.entity.WatchHistoryEntity
 import io.github.aedev.flow.data.local.safePreferencesDataStore
+import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.data.profile.StoreScope
 import io.github.aedev.flow.innertube.YouTube
 import kotlinx.coroutines.CoroutineScope
@@ -29,24 +37,21 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import dagger.hilt.EntryPoint
-import dagger.hilt.InstallIn
-import dagger.hilt.android.EntryPointAccessors
-import dagger.hilt.components.SingletonComponent
 import javax.inject.Inject
 import javax.inject.Singleton
 
-@EntryPoint
-@InstallIn(SingletonComponent::class)
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
 interface YouTubeAuthEntryPoint {
     fun youTubeAuthManager(): YouTubeAuthManager
 }
 
 fun getYouTubeAuthManager(context: Context): YouTubeAuthManager {
-    return EntryPointAccessors.fromApplication(
+    val entryPoint = dagger.hilt.android.EntryPointAccessors.fromApplication(
         context.applicationContext,
         YouTubeAuthEntryPoint::class.java,
-    ).youTubeAuthManager()
+    )
+    return entryPoint.youTubeAuthManager()
 }
 
 private val Context.googleAuthDataStore: DataStore<Preferences> by safePreferencesDataStore(
@@ -76,6 +81,8 @@ class YouTubeAuthManager @Inject constructor(
         private val KEY_ACCESS_TOKEN = stringPreferencesKey("google_access_token")
         private val KEY_REFRESH_TOKEN = stringPreferencesKey("google_refresh_token")
         private val KEY_USER_EMAIL = stringPreferencesKey("google_user_email")
+        private val KEY_EXPIRES_AT = longPreferencesKey("google_expires_at")
+        private val KEY_LAST_SYNC_STATS = stringPreferencesKey("google_last_sync_stats")
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -97,18 +104,27 @@ class YouTubeAuthManager @Inject constructor(
             val accessToken = prefs[KEY_ACCESS_TOKEN]
             val refreshToken = prefs[KEY_REFRESH_TOKEN]
             val email = prefs[KEY_USER_EMAIL] ?: "Bağlı Google Hesabı"
+            val lastStats = prefs[KEY_LAST_SYNC_STATS]
+            val expiresAt = prefs[KEY_EXPIRES_AT] ?: 0L
+
+            val displayLabel = if (!lastStats.isNullOrBlank()) "$email • $lastStats" else email
 
             if (!accessToken.isNullOrBlank()) {
                 YouTube.accessToken = accessToken
-                _authState.value = GoogleAuthState.LoggedIn(email)
+                _authState.value = GoogleAuthState.LoggedIn(displayLabel)
+
+                // Süresi dolmak üzereyse arka planda yenile
+                if (expiresAt > 0 && System.currentTimeMillis() > expiresAt - 300_000L && !refreshToken.isNullOrBlank()) {
+                    launch { refreshAccessToken(refreshToken, silent = true) }
+                }
             } else if (!refreshToken.isNullOrBlank()) {
-                refreshAccessToken(refreshToken)
+                refreshAccessToken(refreshToken, silent = false)
             } else {
                 _authState.value = GoogleAuthState.LoggedOut
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error loading saved auth session", e)
-            _authState.value = GoogleAuthState.LoggedOut
+            // Ağ veya okuma hatası durumunda oturumu kapatma, geçici durum bırak
         }
     }
 
@@ -187,15 +203,22 @@ class YouTubeAuthManager @Inject constructor(
                     if (json.has("access_token")) {
                         val accessToken = json.getString("access_token")
                         val refreshToken = json.optString("refresh_token", "")
+                        val expiresIn = json.optLong("expires_in", 3600L)
                         isPolling = false
                         activeDeviceCode = null
 
-                        saveTokens(accessToken, refreshToken)
+                        val expiresAt = System.currentTimeMillis() + (expiresIn * 1000L)
+                        saveTokens(accessToken, refreshToken, expiresAt)
                         YouTube.accessToken = accessToken
-                        _authState.value = GoogleAuthState.LoggedIn("Bağlı Google Hesabı")
 
-                        // Oturum açılır açılmaz abonelikleri senkronize et
-                        syncSubscriptions()
+                        // Kullanıcı adını veya e-postasını çekmeyi dene
+                        val email = fetchUserInfo(accessToken) ?: "Bağlı Google Hesabı"
+                        saveUserEmail(email)
+
+                        _authState.value = GoogleAuthState.LoggedIn(email)
+
+                        // Oturum açılır açılmaz tam senkronizasyonu başlat
+                        syncAll()
                         break
                     } else {
                         val error = json.optString("error")
@@ -216,7 +239,7 @@ class YouTubeAuthManager @Inject constructor(
         }
     }
 
-    suspend fun refreshAccessToken(refreshToken: String) = withContext(Dispatchers.IO) {
+    suspend fun refreshAccessToken(refreshToken: String, silent: Boolean = false) = withContext(Dispatchers.IO) {
         try {
             val formBody = FormBody.Builder()
                 .add("client_id", CLIENT_ID)
@@ -236,23 +259,50 @@ class YouTubeAuthManager @Inject constructor(
 
             if (json.has("access_token")) {
                 val newAccessToken = json.getString("access_token")
-                saveTokens(newAccessToken, refreshToken)
+                val expiresIn = json.optLong("expires_in", 3600L)
+                val expiresAt = System.currentTimeMillis() + (expiresIn * 1000L)
+                saveTokens(newAccessToken, refreshToken, expiresAt)
                 YouTube.accessToken = newAccessToken
-                _authState.value = GoogleAuthState.LoggedIn("Bağlı Google Hesabı")
+
+                val prefs = context.googleAuthDataStore.data.first()
+                val email = prefs[KEY_USER_EMAIL] ?: "Bağlı Google Hesabı"
+                val stats = prefs[KEY_LAST_SYNC_STATS]
+                val label = if (!stats.isNullOrBlank()) "$email • $stats" else email
+                _authState.value = GoogleAuthState.LoggedIn(label)
             } else {
-                logout()
+                val error = json.optString("error")
+                // Yalnızca kullanıcı yetkiyi iptal etmişse (invalid_grant) oturumu sil
+                if (error == "invalid_grant") {
+                    logout()
+                }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Refresh token failed", e)
+            Log.e(TAG, "Refresh token failed due to network", e)
+            // Ağ hatasında oturumu ASLA silme
         }
     }
 
-    private suspend fun saveTokens(accessToken: String, refreshToken: String) {
+    private suspend fun saveTokens(accessToken: String, refreshToken: String, expiresAt: Long) {
         context.googleAuthDataStore.edit { prefs ->
             prefs[KEY_ACCESS_TOKEN] = accessToken
             if (refreshToken.isNotBlank()) {
                 prefs[KEY_REFRESH_TOKEN] = refreshToken
             }
+            if (expiresAt > 0) {
+                prefs[KEY_EXPIRES_AT] = expiresAt
+            }
+        }
+    }
+
+    private suspend fun saveUserEmail(email: String) {
+        context.googleAuthDataStore.edit { prefs ->
+            prefs[KEY_USER_EMAIL] = email
+        }
+    }
+
+    private suspend fun saveSyncStats(stats: String) {
+        context.googleAuthDataStore.edit { prefs ->
+            prefs[KEY_LAST_SYNC_STATS] = stats
         }
     }
 
@@ -265,88 +315,379 @@ class YouTubeAuthManager @Inject constructor(
                 prefs.remove(KEY_ACCESS_TOKEN)
                 prefs.remove(KEY_REFRESH_TOKEN)
                 prefs.remove(KEY_USER_EMAIL)
+                prefs.remove(KEY_EXPIRES_AT)
+                prefs.remove(KEY_LAST_SYNC_STATS)
             }
             _authState.value = GoogleAuthState.LoggedOut
         }
     }
 
     fun syncSubscriptions() {
+        syncAll()
+    }
+
+    /**
+     * Tam YouTube Client Senkronizasyonu:
+     * 1. Abonelikler (Kanallar ve yeni videolar)
+     * 2. Beğenilen Videolar ve Müzikler (Liked Videos / Liked Music)
+     * 3. İzleme Geçmişi (Watch History)
+     * 4. Kişiselleştirilmiş Ana Sayfa Önerileri (Home Recommendations)
+     */
+    fun syncAll() {
         scope.launch {
-            val token = YouTube.accessToken ?: return@launch
-            _authState.value = GoogleAuthState.Syncing("Abonelikler YouTube hesabından alınıyor...")
+            val token = YouTube.accessToken ?: run {
+                val prefs = context.googleAuthDataStore.data.first()
+                val savedToken = prefs[KEY_ACCESS_TOKEN]
+                if (savedToken.isNullOrBlank()) return@launch
+                YouTube.accessToken = savedToken
+                savedToken
+            }
+
+            val prefs = context.googleAuthDataStore.data.first()
+            val email = prefs[KEY_USER_EMAIL] ?: "Bağlı Google Hesabı"
+
             try {
+                // 1. Abonelikleri Senkronize Et
+                _authState.value = GoogleAuthState.Syncing("Abonelikler YouTube hesabından alınıyor...")
                 val subRepo = SubscriptionRepository.getInstance(context)
                 val channels = fetchSubscribedChannels(token)
-                for (ch in channels) {
-                    subRepo.subscribe(ch)
+                if (channels.isNotEmpty()) {
+                    subRepo.subscribeAll(channels)
                 }
-                _authState.value = GoogleAuthState.LoggedIn("Bağlı (${channels.size} abone senkronize edildi)")
+
+                // 2. Beğenilen Videoları ve Müzikleri Al
+                _authState.value = GoogleAuthState.Syncing("Beğenilen videolar ve müzikler alınıyor...")
+                val likedRepo = LikedVideosRepository.getInstance(context)
+                val likedVideos = fetchLikedVideos(token)
+                if (likedVideos.isNotEmpty()) {
+                    likedRepo.importLikes(likedVideos)
+                }
+
+                // 3. İzleme Geçmişini Senkronize Et
+                _authState.value = GoogleAuthState.Syncing("İzleme geçmişi senkronize ediliyor...")
+                val historyEntities = fetchWatchHistory(token)
+                if (historyEntities.isNotEmpty()) {
+                    AppDatabase.profile(context).watchHistoryDao().upsertAll(historyEntities)
+                }
+
+                // 4. Kişiselleştirilmiş Ana Sayfa Önerilerini Al
+                _authState.value = GoogleAuthState.Syncing("Kişiselleştirilmiş öneriler güncelleniyor...")
+                val recommendedVideos = fetchHomeRecommendations(token)
+                if (recommendedVideos.isNotEmpty()) {
+                    HomeFeedCacheRepository(context).saveLastFeed(recommendedVideos)
+                }
+
+                val statsSummary = "${channels.size} Abone • ${likedVideos.size} Beğeni • ${historyEntities.size} Geçmiş"
+                saveSyncStats(statsSummary)
+
+                _authState.value = GoogleAuthState.LoggedIn("$email • $statsSummary")
+                Log.i(TAG, "Full Google Sync completed successfully: $statsSummary")
             } catch (e: Exception) {
-                Log.e(TAG, "Sync subscriptions failed", e)
-                _authState.value = GoogleAuthState.LoggedIn("Bağlı (Senkronizasyon hatası: ${e.message})")
+                Log.e(TAG, "Sync all failed", e)
+                _authState.value = GoogleAuthState.LoggedIn("$email (Senkronizasyon hatası: ${e.message})")
             }
         }
     }
 
-    private fun fetchSubscribedChannels(accessToken: String): List<ChannelSubscription> {
-        val result = mutableListOf<ChannelSubscription>()
-        try {
-            val bodyJson = JSONObject().apply {
-                put("context", JSONObject().apply {
-                    put("client", JSONObject().apply {
-                        put("clientName", "TVHTML5")
-                        put("clientVersion", "7.20260213.00.00")
-                    })
-                })
-                put("browseId", "FEsubscriptions")
-            }
-
+    private fun fetchUserInfo(token: String): String? {
+        return try {
             val request = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/browse")
-                .header("Authorization", "Bearer $accessToken")
-                .header("X-YouTube-Client-Name", "7")
-                .header("X-YouTube-Client-Version", "7.20260213.00.00")
-                .header("X-Origin", "https://www.youtube.com")
-                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .url("https://www.googleapis.com/oauth2/v3/userinfo")
+                .header("Authorization", "Bearer $token")
+                .get()
                 .build()
-
             val response = okHttpClient.newCall(request).execute()
-            val respStr = response.body?.string() ?: return emptyList()
-
-            // Yanıt içerisindeki kanalları ayrıştır
-            parseChannelsFromJson(respStr, result)
+            val body = response.body?.string() ?: return null
+            val json = JSONObject(body)
+            val email = json.optString("email")
+            val name = json.optString("name")
+            if (email.isNotBlank()) email else if (name.isNotBlank()) name else null
         } catch (e: Exception) {
-            Log.e(TAG, "Error fetching subscribed channels", e)
+            null
         }
-        return result
     }
 
-    private fun parseChannelsFromJson(jsonStr: String, outList: MutableList<ChannelSubscription>) {
+    private fun fetchSubscribedChannels(token: String): List<ChannelSubscription> {
+        val result = mutableMapOf<String, ChannelSubscription>()
         try {
-            val root = JSONObject(jsonStr)
-            val jsonArrayStr = root.toString()
-            // Regex ile kanal ID ve isimlerini güvenle topla
-            val ucRegex = Regex("\"browseId\"\\s*:\\s*\"(UC[a-zA-Z0-9_-]{22})\"")
-            val titleRegex = Regex("\"title\"\\s*:\\s*\\{\\s*\"runs\"\\s*:\\s*\\[\\s*\\{\\s*\"text\"\\s*:\\s*\"([^\"]+)\"")
-            val matches = ucRegex.findAll(jsonArrayStr).toList()
-            val titles = titleRegex.findAll(jsonArrayStr).map { it.groupValues[1] }.toList()
+            // Önce FEchannels dene (Kanal Listesi)
+            val bodyChannels = createBrowseBody("FEchannels")
+            executeBrowseRequest(token, bodyChannels)?.let { jsonStr ->
+                extractChannelsFromJson(JSONObject(jsonStr), result)
+            }
 
-            val seen = mutableSetOf<String>()
-            for (i in matches.indices) {
-                val channelId = matches[i].groupValues[1]
-                if (seen.add(channelId)) {
-                    val name = titles.getOrNull(i) ?: "YouTube Kanalı"
-                    outList.add(
-                        ChannelSubscription(
-                            channelId = channelId,
-                            channelName = name,
-                            channelThumbnail = "",
+            // Gerekirse FEsubscriptions da tara
+            if (result.size < 5) {
+                val bodySubs = createBrowseBody("FEsubscriptions")
+                executeBrowseRequest(token, bodySubs)?.let { jsonStr ->
+                    extractChannelsFromJson(JSONObject(jsonStr), result)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching channels", e)
+        }
+        return result.values.toList()
+    }
+
+    private fun fetchLikedVideos(token: String): List<LikedVideoInfo> {
+        val result = mutableListOf<LikedVideoInfo>()
+        try {
+            // Beğenilen videolar listesi (VLLL)
+            val bodyLikes = createBrowseBody("VLLL")
+            executeBrowseRequest(token, bodyLikes)?.let { jsonStr ->
+                extractVideosFromJson(JSONObject(jsonStr), result, isMusic = false)
+            }
+
+            // Beğenilen şarkılar (VLLM)
+            val bodyMusicLikes = createBrowseBody("VLLM")
+            executeBrowseRequest(token, bodyMusicLikes)?.let { jsonStr ->
+                extractVideosFromJson(JSONObject(jsonStr), result, isMusic = true)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching liked videos", e)
+        }
+        return result.distinctBy { it.videoId }
+    }
+
+    private fun fetchWatchHistory(token: String): List<WatchHistoryEntity> {
+        val result = mutableListOf<WatchHistoryEntity>()
+        try {
+            val body = createBrowseBody("FEhistory")
+            executeBrowseRequest(token, body)?.let { jsonStr ->
+                extractHistoryFromJson(JSONObject(jsonStr), result)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching watch history", e)
+        }
+        return result.distinctBy { it.videoId }
+    }
+
+    private fun fetchHomeRecommendations(token: String): List<Video> {
+        val result = mutableListOf<Video>()
+        try {
+            val body = createBrowseBody("FEwhat_to_watch")
+            executeBrowseRequest(token, body)?.let { jsonStr ->
+                extractHomeVideosFromJson(JSONObject(jsonStr), result)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching home recommendations", e)
+        }
+        return result.distinctBy { it.id }
+    }
+
+    private fun createBrowseBody(browseId: String): String {
+        return JSONObject().apply {
+            put("context", JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("clientName", "TVHTML5")
+                    put("clientVersion", "7.20260213.00.00")
+                })
+            })
+            put("browseId", browseId)
+        }.toString()
+    }
+
+    private fun executeBrowseRequest(token: String, bodyJson: String): String? {
+        val request = Request.Builder()
+            .url("https://www.youtube.com/youtubei/v1/browse")
+            .header("Authorization", "Bearer $token")
+            .header("X-YouTube-Client-Name", "7")
+            .header("X-YouTube-Client-Version", "7.20260213.00.00")
+            .header("X-Origin", "https://www.youtube.com")
+            .post(bodyJson.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val response = okHttpClient.newCall(request).execute()
+        return response.body?.string()
+    }
+
+    // --- RECURSIVE JSON PARSERS ---
+
+    private fun extractChannelsFromJson(root: Any, out: MutableMap<String, ChannelSubscription>) {
+        when (root) {
+            is JSONObject -> {
+                // Kanal rendereri kontrolü
+                val channelId = root.optString("browseId").takeIf { it.startsWith("UC") && it.length == 24 }
+                    ?: root.optString("channelId").takeIf { it.startsWith("UC") && it.length == 24 }
+
+                if (channelId != null && !out.containsKey(channelId)) {
+                    val title = extractText(root.opt("title"))
+                        ?: extractText(root.opt("subscriberCountText"))
+                        ?: "YouTube Kanalı"
+                    val thumbnail = extractThumbnail(root.opt("thumbnail"))
+                    out[channelId] = ChannelSubscription(
+                        channelId = channelId,
+                        channelName = title,
+                        channelThumbnail = thumbnail,
+                        subscribedAt = System.currentTimeMillis(),
+                    )
+                }
+
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    extractChannelsFromJson(root.get(key), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until root.length()) {
+                    extractChannelsFromJson(root.get(i), out)
+                }
+            }
+        }
+    }
+
+    private fun extractVideosFromJson(root: Any, out: MutableList<LikedVideoInfo>, isMusic: Boolean) {
+        when (root) {
+            is JSONObject -> {
+                val videoId = root.optString("videoId").takeIf { it.length == 11 }
+                if (videoId != null) {
+                    val title = extractText(root.opt("title")) ?: "Video"
+                    val channelName = extractText(root.opt("shortBylineText"))
+                        ?: extractText(root.opt("ownerText"))
+                        ?: extractText(root.opt("author"))
+                        ?: "Kanal"
+                    val thumbnail = extractThumbnail(root.opt("thumbnail"))
+                    val duration = root.optInt("lengthSeconds", 0)
+
+                    out.add(
+                        LikedVideoInfo(
+                            videoId = videoId,
+                            title = title,
+                            thumbnail = thumbnail,
+                            channelName = channelName,
+                            likedAt = System.currentTimeMillis() - (out.size * 1000L),
+                            isMusic = isMusic,
+                            durationSeconds = duration,
                         )
                     )
                 }
+
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    extractVideosFromJson(root.get(key), out, isMusic)
+                }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "JSON parse error", e)
+            is JSONArray -> {
+                for (i in 0 until root.length()) {
+                    extractVideosFromJson(root.get(i), out, isMusic)
+                }
+            }
         }
+    }
+
+    private fun extractHistoryFromJson(root: Any, out: MutableList<WatchHistoryEntity>) {
+        when (root) {
+            is JSONObject -> {
+                val videoId = root.optString("videoId").takeIf { it.length == 11 }
+                if (videoId != null) {
+                    val title = extractText(root.opt("title")) ?: "Video"
+                    val channelName = extractText(root.opt("shortBylineText"))
+                        ?: extractText(root.opt("ownerText"))
+                        ?: "Kanal"
+                    val thumbnail = extractThumbnail(root.opt("thumbnail"))
+                    val duration = root.optLong("lengthSeconds", 0L) * 1000L
+
+                    out.add(
+                        WatchHistoryEntity(
+                            videoId = videoId,
+                            position = 0L,
+                            duration = duration,
+                            timestamp = System.currentTimeMillis() - (out.size * 60_000L),
+                            title = title,
+                            thumbnailUrl = thumbnail,
+                            channelName = channelName,
+                            channelId = "",
+                            isMusic = false,
+                            isShort = false,
+                            isLocal = false,
+                        )
+                    )
+                }
+
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    extractHistoryFromJson(root.get(key), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until root.length()) {
+                    extractHistoryFromJson(root.get(i), out)
+                }
+            }
+        }
+    }
+
+    private fun extractHomeVideosFromJson(root: Any, out: MutableList<Video>) {
+        when (root) {
+            is JSONObject -> {
+                val videoId = root.optString("videoId").takeIf { it.length == 11 }
+                if (videoId != null) {
+                    val title = extractText(root.opt("title")) ?: "Video"
+                    val channelName = extractText(root.opt("shortBylineText"))
+                        ?: extractText(root.opt("ownerText"))
+                        ?: "Kanal"
+                    val channelId = root.optString("channelId")
+                    val thumbnail = extractThumbnail(root.opt("thumbnail"))
+                    val duration = root.optInt("lengthSeconds", 0)
+
+                    out.add(
+                        Video(
+                            id = videoId,
+                            title = title,
+                            channelName = channelName,
+                            channelId = channelId,
+                            thumbnailUrl = thumbnail,
+                            duration = duration,
+                            viewCount = 0L,
+                            uploadDate = "",
+                        )
+                    )
+                }
+
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    extractHomeVideosFromJson(root.get(key), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until root.length()) {
+                    extractHomeVideosFromJson(root.get(i), out)
+                }
+            }
+        }
+    }
+
+    private fun extractText(field: Any?): String? {
+        if (field == null) return null
+        if (field is String && field.isNotBlank()) return field
+        if (field is JSONObject) {
+            field.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
+            val runs = field.optJSONArray("runs")
+            if (runs != null && runs.length() > 0) {
+                val sb = StringBuilder()
+                for (i in 0 until runs.length()) {
+                    sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
+                }
+                if (sb.isNotBlank()) return sb.toString()
+            }
+        }
+        return null
+    }
+
+    private fun extractThumbnail(field: Any?): String {
+        if (field is JSONObject) {
+            val thumbnails = field.optJSONArray("thumbnails")
+            if (thumbnails != null && thumbnails.length() > 0) {
+                val best = thumbnails.optJSONObject(thumbnails.length() - 1)
+                val url = best?.optString("url").orEmpty()
+                if (url.startsWith("//")) return "https:$url"
+                return url
+            }
+        }
+        return ""
     }
 }

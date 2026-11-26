@@ -9,13 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import io.github.aedev.flow.data.auth.GoogleAuthState
-import io.github.aedev.flow.data.auth.getYouTubeAuthManager
-import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -186,28 +180,6 @@ fun HomeScreen(
                             null
                         },
                     actions = {
-                        var showGoogleDialog by remember { mutableStateOf(false) }
-                        val authManager = remember { getYouTubeAuthManager(context) }
-                        val authState by authManager.authState.collectAsStateWithLifecycle()
-
-                        IconButton(onClick = { showGoogleDialog = true }) {
-                            Icon(
-                                Icons.Default.AccountCircle,
-                                contentDescription = "Google Hesabı",
-                                tint = if (authState is GoogleAuthState.LoggedIn) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-
-                        if (showGoogleDialog) {
-                            GoogleAccountDialog(
-                                onDismissRequest = { showGoogleDialog = false },
-                            )
-                        }
-
                         IconButton(onClick = onSearchClick) {
                             Icon(
                                 Icons.Outlined.Search,

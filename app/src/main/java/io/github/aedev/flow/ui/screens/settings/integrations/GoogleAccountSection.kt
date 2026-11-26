@@ -285,11 +285,10 @@ fun GoogleAccountCardContent(
                         ) {
                             Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Aboneleri Al")
+                            Text("Tümünü Senkronize Et")
                         }
                         OutlinedButton(
                             onClick = onLogout,
-                            modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Text("Çıkış Yap")

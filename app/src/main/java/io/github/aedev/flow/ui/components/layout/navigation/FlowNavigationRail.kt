@@ -7,13 +7,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuOpen
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.aedev.flow.data.auth.GoogleAuthState
-import io.github.aedev.flow.data.auth.getYouTubeAuthManager
-import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,15 +99,6 @@ internal fun FlowNavigationRail(
         val (railTabs, overflowTabs) = splitTabsForOverflow(tabs, capacity)
         val measureItem = Modifier.onSizeChanged { itemHeightPx = it.height }
 
-        var showGoogleAuthDialog by remember { mutableStateOf(false) }
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val authManager = remember { getYouTubeAuthManager(context) }
-        val authState by authManager.authState.collectAsStateWithLifecycle()
-        val googleAccountLabel = when (val s = authState) {
-            is GoogleAuthState.LoggedIn -> s.accountLabel
-            else -> "Google Hesabı"
-        }
-
         WideNavigationRail(
             modifier = Modifier.fillMaxHeight(),
             state = state,
@@ -126,14 +112,6 @@ internal fun FlowNavigationRail(
             arrangement = Arrangement.Center,
             contentPadding = contentPadding,
         ) {
-            WideNavigationRailItem(
-                selected = false,
-                onClick = { showGoogleAuthDialog = true },
-                icon = { Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "Google Hesabı") },
-                label = { Text(text = googleAccountLabel) },
-                railExpanded = railExpanded,
-                modifier = measureItem,
-            )
             railTabs.forEach { tab ->
                 val selected = tab == selectedTab
                 WideNavigationRailItem(
@@ -154,12 +132,6 @@ internal fun FlowNavigationRail(
                     modifier = measureItem,
                 )
             }
-        }
-
-        if (showGoogleAuthDialog) {
-            GoogleAccountDialog(
-                onDismissRequest = { showGoogleAuthDialog = false },
-            )
         }
     }
 }

@@ -8,12 +8,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.aedev.flow.R
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountCard
 import io.github.aedev.flow.data.local.PlaylistRepository
 import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.data.music.DownloadedTrack
@@ -61,6 +65,11 @@ fun TvLibraryScreen(
             contentPadding = PaddingValues(bottom = flowBottomContentPadding(extra = 24.dp)),
             verticalArrangement = Arrangement.spacedBy(ShelfSpacing),
         ) {
+            item(key = "google_account", contentType = "google_account") {
+                val context = LocalContext.current
+                val authManager = remember { getYouTubeAuthManager(context) }
+                GoogleAccountCard(authManager = authManager)
+            }
             val hidden = hiddenSections ?: return@LazyColumn
             if (isLibraryEmpty) {
                 item(key = "library-empty", contentType = "empty") {

@@ -19,14 +19,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.aedev.flow.R
+import io.github.aedev.flow.data.auth.getYouTubeAuthManager
+import io.github.aedev.flow.ui.screens.settings.integrations.GoogleAccountCard
 import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.data.music.DownloadedTrack
 import io.github.aedev.flow.data.music.model.MusicTrack
@@ -112,6 +116,14 @@ fun LibraryScreen(
             contentPadding = PaddingValues(top = ListVerticalPadding, bottom = flowBottomContentPadding(ListVerticalPadding)),
             verticalArrangement = Arrangement.spacedBy(ShelfSpacing),
         ) {
+            item(key = "google_account", contentType = "google_account") {
+                val context = LocalContext.current
+                val authManager = remember { getYouTubeAuthManager(context) }
+                GoogleAccountCard(
+                    authManager = authManager,
+                    modifier = Modifier.padding(horizontal = RecapCardPadding),
+                )
+            }
             item(key = "recap", contentType = "recap") {
                 RecapEntryCard(
                     readyLabel =
