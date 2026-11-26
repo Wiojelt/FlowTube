@@ -125,6 +125,9 @@ class FlowApplication :
     @Inject
     lateinit var youTubeRepository: dagger.Lazy<YouTubeRepository>
 
+    @Inject
+    lateinit var youTubeAuthManager: dagger.Lazy<io.github.aedev.flow.data.auth.YouTubeAuthManager>
+
     override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader
 
     companion object {
@@ -150,6 +153,7 @@ class FlowApplication :
         breakReminderTimer.install()
         dailyLimitGuard.install()
         appLock.install()
+        runCatching { youTubeAuthManager.get() }
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             // Left by the InnerTube HTTP cache of older builds; nothing writes to it any more.
             cacheDir.resolve("innertube_http_cache").deleteRecursively()

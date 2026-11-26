@@ -74,6 +74,7 @@ internal fun IntegrationsScreen(
         highlight = highlight,
         snackbarHostState = snackbarHostState,
     ) {
+        googleAccountSection(viewModel = viewModel)
         sponsorBlockSection(
             viewModel = viewModel,
             enabled = sponsorBlock,

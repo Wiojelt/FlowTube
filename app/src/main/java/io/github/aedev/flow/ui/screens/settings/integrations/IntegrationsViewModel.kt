@@ -2,6 +2,8 @@ package io.github.aedev.flow.ui.screens.settings.integrations
 
 import androidx.compose.runtime.Immutable
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.aedev.flow.data.auth.YouTubeAuthManager
+import io.github.aedev.flow.data.auth.GoogleAuthState
 import io.github.aedev.flow.data.contentfilter.aislist.AiListRepository
 import io.github.aedev.flow.data.contentfilter.aislist.AiListSource
 import io.github.aedev.flow.data.local.PlayerPreferences
@@ -31,7 +33,13 @@ class IntegrationsViewModel
         private val preferences: PlayerPreferences,
         private val discord: DiscordPresenceController,
         private val aiList: AiListRepository,
+        val youTubeAuthManager: YouTubeAuthManager,
     ) : SettingsViewModel() {
+        val googleAuthState = youTubeAuthManager.authState
+        fun startGoogleLogin() = youTubeAuthManager.startLogin()
+        fun cancelGoogleLogin() = youTubeAuthManager.cancelLogin()
+        fun logoutGoogle() = youTubeAuthManager.logout()
+        fun syncGoogleSubscriptions() = youTubeAuthManager.syncSubscriptions()
         val sponsorBlock = preferences.sponsorBlockEnabled.asState(false)
         val submitButton = preferences.sbSubmitEnabled.asState(false)
         val userId = preferences.sbUserId.asState(null)

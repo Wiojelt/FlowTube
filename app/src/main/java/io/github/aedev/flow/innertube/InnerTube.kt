@@ -76,6 +76,9 @@ class InnerTube {
             onVisitorDataChanged?.invoke(value)
         }
 
+    /** Access token for Google OAuth 2.0 (TV / Device Flow). */
+    var accessToken: String? = null
+
     /** Every change of identity, including a refused one dropped to null, so it can be persisted. */
     var onVisitorDataChanged: ((String?) -> Unit)? = null
     var dataSyncId: String? = null
@@ -232,7 +235,9 @@ class InnerTube {
             append("X-Origin", origin)
             append("Referer", referer)
             visitorData?.let { append("X-Goog-Visitor-Id", it) }
-            if (setLogin && client.loginSupported) {
+            if (accessToken != null) {
+                append("Authorization", "Bearer $accessToken")
+            } else if (setLogin && client.loginSupported) {
                 cookie?.let { cookie ->
                     append("cookie", cookie)
                     if ("SAPISID" !in cookieMap) return@let
